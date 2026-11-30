@@ -52,6 +52,8 @@ def run_experiment(cfg: ExperimentConfig) -> RunResult:
     seed_everything(cfg.seed)
     train_loader, val_loader, test_loader = get_dataloaders(cfg)
     model = build_model(cfg)
+    # Models draw different amounts of randomness at init; reseed so all train on the same batches
+    seed_everything(cfg.seed)
     n_params = count_parameters(model)
 
     trainer = Trainer(model, train_loader, val_loader, cfg)

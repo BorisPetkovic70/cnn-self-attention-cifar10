@@ -53,12 +53,13 @@ class AttentionVGG(nn.Module):
     ) -> None:
         super().__init__()
         self.stages = build_backbone()
+        # Built before attn, so the same seed gives the same head weights as BaselineVGG
+        self.head = build_head(num_classes, dropout)
         # ModuleDict, not dict: registers the blocks so their parameters are trained, moved and saved
         self.attn = nn.ModuleDict({
             name: SpatialSelfAttention(STAGE_CHANNELS[name], reduction)
             for name in parse_attn_pos(attn_pos)
         })
-        self.head = build_head(num_classes, dropout)
 
     def forward(self, x: Tensor) -> Tensor:
         """Classify images: (B, 3, 32, 32) -> logits (B, num_classes)."""
