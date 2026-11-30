@@ -11,7 +11,7 @@ from torch import nn
 
 from src.config import ExperimentConfig
 from src.data import get_dataloaders
-from src.metrics import predict_all
+from src.metrics import accuracy, predict_all
 from src.models.factory import build_model
 from src.trainer import Trainer
 from src.utils import count_parameters, load_checkpoint, seed_everything
@@ -52,6 +52,8 @@ def run_experiment(cfg: ExperimentConfig) -> RunResult:
     seed_everything(cfg.seed)
     train_loader, val_loader, test_loader = get_dataloaders(cfg)
     model = build_model(cfg)
+    # Models draw different amounts of randomness at init; reseed so all train on the same batches
+    seed_everything(cfg.seed)
     n_params = count_parameters(model)
 
     trainer = Trainer(model, train_loader, val_loader, cfg)
@@ -61,8 +63,10 @@ def run_experiment(cfg: ExperimentConfig) -> RunResult:
 
     # Test only the best-validation weights, never the last-epoch ones
     load_checkpoint(trainer.ckpt_path, model, map_location=trainer.device)
-    test_loss, test_acc = trainer.evaluate(test_loader)
+    test_loss, _ = trainer.evaluate(test_loader)
     y_true, y_pred = predict_all(model, test_loader, trainer.device)
+    # From y_pred, so it always matches the confusion matrix
+    test_acc = accuracy(y_true, y_pred)
 
     result = RunResult(
         config=cfg,
