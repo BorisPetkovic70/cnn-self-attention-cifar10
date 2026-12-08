@@ -5,6 +5,8 @@ Each function draws one matplotlib figure and saves it to ``save_path`` when giv
 
 from __future__ import annotations
 
+import csv
+import re
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -114,6 +116,76 @@ def plot_attention_map(
     raise NotImplementedError
 
 
-def plot_comparison_bars(results_csv: str, save_path: str | None = None) -> None:
-    """Compare runs from ``results.csv`` as a bar chart of test accuracy."""
-    raise NotImplementedError
+def _run_group(run_name: str) -> str:
+    """Strip the seed: ``"hybrid_stage1_s42"`` -> ``"hybrid_stage1"``."""
+    return re.sub(r"_s\d+$", "", run_name)
+
+
+def plot_comparison_bars(
+    results_csv: str,
+    save_path: str | None = None,
+    runs: list[str] | None = None,
+    seeds: tuple[int, ...] | None = None,
+) -> None:
+    """Bar chart of mean ± std validation and test accuracy per run group.
+
+    A group is a run name without its seed, e.g. ``hybrid_stage1``. Keep the selection seeds
+    (42, 0, 1) and the confirmation seeds (2, 3, 4) in separate calls: they are never pooled.
+
+    Args:
+        results_csv: Path to ``results.csv``.
+        save_path: File to save the figure to.
+        runs: Groups to show, in this order. ``None`` shows every group in file order.
+        seeds: Seeds to include. ``None`` includes every seed.
+
+    Raises:
+        ValueError: If no group is selected or a group in ``runs`` has no run for ``seeds``.
+    """
+    with open(results_csv, newline="") as f:
+        rows = list(csv.DictReader(f))
+
+    groups: dict[str, list[dict[str, str]]] = {}
+    for row in rows:
+        if seeds is None or int(row["seed"]) in seeds:
+            groups.setdefault(_run_group(row["run_name"]), []).append(row)
+
+    names = list(groups) if runs is None else runs
+    missing = [name for name in names if name not in groups]
+    if not names or missing:
+        raise ValueError(f"No runs for groups {missing or names} with seeds {seeds}")
+
+    x = np.arange(len(names))
+    width = 0.38
+    fig, ax = plt.subplots(figsize=(max(6.0, 1.2 * len(names) + 2), 4.5))
+    lows, highs = [], []
+    for offset, column, label, color in (
+        (-width / 2, "best_val_acc", "Validation", SERIES_COLORS[0]),
+        (width / 2, "test_acc", "Test", SERIES_COLORS[1]),
+    ):
+        values = [np.array([float(row[column]) for row in groups[name]]) for name in names]
+        means = np.array([v.mean() for v in values])
+        # Sample std (ddof=1) over seeds; a single run has no spread, so it gets no error bar (NaN)
+        stds = np.array([v.std(ddof=1) if len(v) > 1 else np.nan for v in values])
+        ax.bar(x + offset, means, width, yerr=stds, capsize=3, color=color, label=label)
+        spread = np.nan_to_num(stds)
+        lows.append((means - spread).min())
+        highs.append((means + spread).max())
+
+    # Differences are fractions of a point, so the axis is zoomed in and does not start at 0
+    ax.set_ylim(min(lows) - 0.005, max(highs) + 0.005)
+    ax.yaxis.set_major_formatter(PercentFormatter(xmax=1.0))
+    if len(names) > 6:  # long label lists are rotated, so each label stays on one line
+        ax.set_xticks(x, [f"{name} (n={len(groups[name])})" for name in names],
+                      rotation=30, ha="right", rotation_mode="anchor")
+    else:
+        ax.set_xticks(x, [f"{name}\nn={len(groups[name])}" for name in names])
+    ax.set_ylabel("Accuracy (axis does not start at 0)")
+    if seeds is None:
+        seed_text = "all seeds"
+    else:
+        seed_text = ("seed " if len(seeds) == 1 else "seeds ") + ", ".join(map(str, seeds))
+    ax.set_title(f"Mean ± std accuracy per run ({seed_text})")
+    ax.grid(axis="y", alpha=0.3)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False)
+    _finish(fig, save_path)
