@@ -10,7 +10,7 @@ from src.models.factory import build_model
 from src.models.hybrid import AttentionVGG
 from src.utils import seed_everything
 
-# (channels, H = W) of every backbone stage output, see docs/INTERFACES.md
+# (channels, H = W) of every backbone stage output
 STAGE_SHAPES = [(64, 32), (64, 16), (128, 8), (256, 4), (512, 4)]
 
 
