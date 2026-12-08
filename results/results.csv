@@ -1,0 +1,2 @@
+run_name,model,attn_pos,attn_reduction,dropout,epochs,batch_size,optimizer,lr,momentum,weight_decay,scheduler,label_smoothing,augment,val_split,seed,num_workers,amp,fast_dev_run,data_dir,out_dir,best_val_acc,test_acc,test_loss,n_params,train_time_s
+baseline_s42,baseline,none,8,0.3,30,128,sgd,0.05,0.9,0.0005,cosine,0.0,True,0.1,42,2,True,0,./data,/content/drive/MyDrive/cnn_results,0.9239999651908875,0.9171,0.2740457057952881,4692426,577.7400926380001
