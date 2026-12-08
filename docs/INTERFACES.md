@@ -15,7 +15,9 @@ change.
 | Model registry | `models/factory.py` (B adds the `"hybrid"` entry) | A + B |
 | Evaluation and plots | `metrics.py`, `viz.py` | B |
 | CLI | `scripts/run_experiment.py` | A |
-| Tests, notebooks, docs | `tests/`, `notebooks/`, `docs/` | B |
+| Tests | `tests/` | B |
+| Notebooks and experiment log | `notebooks/`, `docs/EXPERIMENTS.md` | A |
+| Other docs | `docs/` | B |
 | README | Goal / Setup / Structure / Reproduction | A |
 | README | Results / Analysis / Conclusions | B |
 
@@ -35,7 +37,7 @@ change.
 ```python
 @dataclass
 class ExperimentConfig:
-    run_name: str = ""               # empty → filled as <model>[_<stages>]_s<seed>, e.g. hybrid_stage1-stage2_s42
+    run_name: str = ""               # empty → <model>[_<stages>][_<setting>-<value>...]_s<seed>
     model: str = "baseline"          # "baseline" | "hybrid"
     attn_pos: str = "none"
     attn_reduction: int = 8          # Q/K bottleneck C // reduction
@@ -59,6 +61,9 @@ class ExperimentConfig:
 
     def to_dict(self) -> dict
 ```
+
+Only non-default settings appear in the automatic name, e.g. `hybrid_stage1_lr-0.1_s42`. A hybrid
+with `attn_pos="none"`, or a baseline with any other value, raises `ValueError`.
 
 ## `src/data.py` (A)
 
@@ -218,12 +223,20 @@ Each function draws one matplotlib figure and saves it to `save_path` when given
   "test_acc": 0.0,
   "test_loss": 0.0,
   "n_params": 0,
-  "train_time_s": 0.0
+  "train_time_s": 0.0,
+  "best_epoch": 1,
+  "gamma": {"stage1": 0.0},
+  "confusion_matrix": [[]],
+  "git_commit": "...",
+  "device": "Tesla T4"
 }
 ```
 
+`best_epoch` counts from 1. `gamma` is `{}` for the baseline. `confusion_matrix` is 10×10 test
+counts indexed `[true][pred]`. `git_commit` ends in `-dirty` when the code had uncommitted changes.
+
 **`results/results.csv`**, one appended row per run. Columns: every `ExperimentConfig` field in
 declaration order, then `best_val_acc`, `test_acc`, `test_loss`, `n_params`, `train_time_s`.
-The header is written when the file is created.
+The header is written when the file is created. Smoke runs (`fast_dev_run > 0`) write no log or row.
 
 Checkpoints go to `results/checkpoints/<run_name>.pth` and are not committed.

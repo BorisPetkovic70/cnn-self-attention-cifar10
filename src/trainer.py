@@ -1,6 +1,7 @@
 """Training loop: optimizer and scheduler builders, train/eval epochs, history and checkpoints."""
 
 from collections.abc import Iterable
+import math
 import time
 from itertools import islice
 from pathlib import Path
@@ -8,11 +9,15 @@ from pathlib import Path
 import torch
 from torch import nn
 from torch.optim import Optimizer
-from torch.optim.lr_scheduler import CosineAnnealingLR, LRScheduler
+from torch.optim.lr_scheduler import CosineAnnealingLR, LRScheduler, MultiStepLR
 from torch.utils.data import DataLoader
 
 from src.config import ExperimentConfig
 from src.utils import AverageMeter, get_device, save_checkpoint
+
+# The "step" schedule multiplies the LR by STEP_FACTOR after each of these fractions of the epochs
+STEP_MILESTONES = (0.5, 0.75)
+STEP_FACTOR = 0.1
 
 
 def build_optimizer(params: Iterable[nn.Parameter], cfg: ExperimentConfig) -> Optimizer:
@@ -31,9 +36,12 @@ def build_scheduler(optimizer: Optimizer, cfg: ExperimentConfig) -> LRScheduler 
     """Build the per-epoch LR scheduler named by ``cfg.scheduler``; ``"none"`` keeps the LR constant."""
     if cfg.scheduler == "cosine":
         return CosineAnnealingLR(optimizer, T_max=cfg.epochs)
+    if cfg.scheduler == "step":
+        milestones = [math.ceil(cfg.epochs * m) for m in STEP_MILESTONES]
+        return MultiStepLR(optimizer, milestones=milestones, gamma=STEP_FACTOR)
     if cfg.scheduler == "none":
         return None
-    raise ValueError(f"Unknown scheduler {cfg.scheduler!r}, expected 'cosine' or 'none'")
+    raise ValueError(f"Unknown scheduler {cfg.scheduler!r}, expected 'cosine', 'step' or 'none'")
 
 
 class Trainer:
@@ -70,7 +78,9 @@ class Trainer:
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.use_amp)
 
         self.best_val_acc = float("-inf")
-        self.ckpt_path = Path(cfg.out_dir) / "checkpoints" / f"{cfg.run_name}.pth"
+        # Smoke runs share one file, so they never replace a real checkpoint
+        ckpt_name = "smoke" if cfg.fast_dev_run > 0 else cfg.run_name
+        self.ckpt_path = Path(cfg.out_dir) / "checkpoints" / f"{ckpt_name}.pth"
 
     def _batches(self, loader: DataLoader) -> Iterable:
         """Iterate ``loader``, limited to ``cfg.fast_dev_run`` batches when that is > 0."""

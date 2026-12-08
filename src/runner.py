@@ -2,16 +2,18 @@
 
 import csv
 import json
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import torch
 from torch import nn
 
 from src.config import ExperimentConfig
 from src.data import get_dataloaders
-from src.metrics import accuracy, predict_all
+from src.metrics import accuracy, confusion_matrix, predict_all
 from src.models.factory import build_model
 from src.trainer import Trainer
 from src.utils import count_parameters, load_checkpoint, seed_everything
@@ -39,15 +41,17 @@ def run_experiment(cfg: ExperimentConfig) -> RunResult:
     """Seed, train, reload the best-validation checkpoint, evaluate the test set once and log.
 
     Writes ``<out_dir>/logs/<run_name>.json`` and appends one row to ``<out_dir>/results.csv``.
+    Smoke runs (``cfg.fast_dev_run > 0``) write neither.
 
     Raises:
-        FileExistsError: If a log for ``cfg.run_name`` already exists. Checked before training,
-            so a sweep never overwrites an earlier run.
+        FileExistsError: If a log, checkpoint or CSV row for ``cfg.run_name`` already exists.
+            Checked before training, so a sweep never overwrites an earlier run.
+        ValueError: If the columns of an existing ``results.csv`` don't match this code.
     """
     out_dir = Path(cfg.out_dir)
     log_path = out_dir / "logs" / f"{cfg.run_name}.json"
-    if log_path.exists():
-        raise FileExistsError(f"{log_path} already exists; pass a new run_name or delete the log")
+    if cfg.fast_dev_run == 0:
+        _check_outputs(cfg, out_dir)
 
     seed_everything(cfg.seed)
     train_loader, val_loader, test_loader = get_dataloaders(cfg)
@@ -80,18 +84,54 @@ def run_experiment(cfg: ExperimentConfig) -> RunResult:
         train_time_s=train_time_s,
         model=model,
     )
-    _write_log(result, log_path)
-    _append_csv(result, out_dir / "results.csv")
+    if cfg.fast_dev_run == 0:
+        _write_log(result, log_path)
+        _append_csv(result, out_dir / "results.csv")
     return result
 
 
+def _check_outputs(cfg: ExperimentConfig, out_dir: Path) -> None:
+    """Raise if ``cfg.run_name`` already has results or ``results.csv`` has other columns."""
+    for path in (out_dir / "logs" / f"{cfg.run_name}.json",
+                 out_dir / "checkpoints" / f"{cfg.run_name}.pth"):
+        if path.exists():
+            raise FileExistsError(f"{path} already exists; pass a new run_name or delete it")
+
+    csv_path = out_dir / "results.csv"
+    if not csv_path.exists():
+        return
+    with csv_path.open(newline="") as f:
+        reader = csv.DictReader(f)
+        if reader.fieldnames != [*cfg.to_dict(), *RESULT_COLUMNS]:
+            raise ValueError(f"{csv_path} has different columns than this code writes")
+        if any(row["run_name"] == cfg.run_name for row in reader):
+            raise FileExistsError(f"{csv_path} already has a row for {cfg.run_name!r}")
+
+
+def _git_commit() -> str | None:
+    """Return the checked-out commit, with ``-dirty`` for uncommitted changes; None without git."""
+    try:
+        return subprocess.check_output(
+            ["git", "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"],
+            cwd=Path(__file__).parent, text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def _write_log(result: RunResult, path: Path) -> None:
-    """Write the config, history and headline numbers of one run as JSON."""
+    """Write the config, history, results and provenance of one run as JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
     log = {
         "config": result.config.to_dict(),
         "history": result.history,
         **{col: getattr(result, col) for col in RESULT_COLUMNS},
+        "best_epoch": result.history["val_acc"].index(result.best_val_acc) + 1,
+        "gamma": {name: block.gamma.item()
+                  for name, block in getattr(result.model, "attn", {}).items()},
+        "confusion_matrix": confusion_matrix(result.y_true, result.y_pred).tolist(),
+        "git_commit": _git_commit(),
+        "device": torch.cuda.get_device_name() if torch.cuda.is_available() else "cpu",
     }
     path.write_text(json.dumps(log, indent=2))
 

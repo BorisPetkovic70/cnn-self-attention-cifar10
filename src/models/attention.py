@@ -36,10 +36,12 @@ class SpatialSelfAttention(nn.Module):
         k = self.key(x).flatten(2)                    # (B, C', N)
         v = self.value(x).flatten(2)                  # (B, C, N)
 
-        energy = torch.bmm(q, k)                      # (B, N, N)  energy[i, j] = q_i · k_j
-        attn = torch.softmax(energy, dim=-1)          # (B, N, N)  softmax over keys j: rows sum to 1
+        # float32: q · k can overflow float16 under AMP and turn the softmax into NaN
+        with torch.autocast(x.device.type, enabled=False):
+            energy = torch.bmm(q.float(), k.float())  # (B, N, N)  energy[i, j] = q_i · k_j
+            attn = torch.softmax(energy, dim=-1)      # (B, N, N)  softmax over keys j: rows sum to 1
+            out = torch.bmm(v.float(), attn.transpose(1, 2))  # (B, C, N)  out_i = sum_j attn[i, j] * v_j
         if self.store_attn:
             self.last_attn = attn.detach()            # kept only for plotting, outside the graph
 
-        out = torch.bmm(v, attn.transpose(1, 2))      # (B, C, N)  out_i = sum_j attn[i, j] * v_j
         return x + self.gamma * out.view(b, c, h, w)

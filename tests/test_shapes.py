@@ -8,6 +8,7 @@ from src.models.attention import SpatialSelfAttention
 from src.models.baseline import BaselineVGG
 from src.models.factory import build_model
 from src.models.hybrid import AttentionVGG
+from src.utils import seed_everything
 
 # (channels, H = W) of every backbone stage output, see docs/INTERFACES.md
 STAGE_SHAPES = [(64, 32), (64, 16), (128, 8), (256, 4), (512, 4)]
@@ -81,9 +82,32 @@ def test_hybrid_matches_baseline_at_init() -> None:
         assert torch.allclose(hybrid(x), baseline(x))
 
 
-@pytest.mark.parametrize("model, cls", [("baseline", BaselineVGG), ("hybrid", AttentionVGG)])
-def test_build_model_returns_registered_class(model: str, cls: type) -> None:
-    assert isinstance(build_model(ExperimentConfig(model=model)), cls)
+def test_same_seed_gives_same_shared_weights() -> None:
+    seed_everything(0)
+    baseline = BaselineVGG().state_dict()
+    seed_everything(0)
+    hybrid = AttentionVGG(attn_pos="after_stage1").state_dict()
+    assert all(torch.equal(weight, hybrid[key]) for key, weight in baseline.items())
+
+
+def test_attention_survives_half_precision_overflow() -> None:
+    block = SpatialSelfAttention(64)
+    block.store_attn = True
+    with torch.no_grad():
+        for conv in (block.query, block.key):
+            conv.weight.zero_()
+            conv.bias.fill_(200.0)  # q · k = 8 * 200 * 200 = 320000, above the float16 max of 65504
+    with torch.autocast("cpu", dtype=torch.float16):
+        block(torch.randn(1, 64, 4, 4))
+    assert torch.isfinite(block.last_attn).all()
+
+
+@pytest.mark.parametrize(
+    "model, attn_pos, cls",
+    [("baseline", "none", BaselineVGG), ("hybrid", "after_stage1", AttentionVGG)],
+)
+def test_build_model_returns_registered_class(model: str, attn_pos: str, cls: type) -> None:
+    assert isinstance(build_model(ExperimentConfig(model=model, attn_pos=attn_pos)), cls)
 
 
 def test_build_model_rejects_unknown_model() -> None:
