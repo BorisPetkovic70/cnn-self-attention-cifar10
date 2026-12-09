@@ -14,7 +14,10 @@ import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 from matplotlib.ticker import PercentFormatter
+import torch
 from torch import Tensor, nn
+
+from src.data import CIFAR10_MEAN, CIFAR10_STD
 
 # Fixed categorical order: run i always gets color i, so a run keeps its color across figures
 SERIES_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
@@ -112,8 +115,61 @@ def plot_attention_map(
     stage: str = "after_stage1",
     save_path: str | None = None,
 ) -> None:
-    """Show where positions of a normalized image (3, 32, 32) attend at ``stage``."""
-    raise NotImplementedError
+    """Show where positions of a normalized image (3, 32, 32) attend at ``stage``.
+
+    Four panels: the image with the two query positions marked, the attention of the center
+    query (object), the attention of the corner query (background) and the attention each
+    position receives on average over all queries.
+
+    Raises:
+        ValueError: If ``model`` has no attention block at ``stage``.
+    """
+    name = stage.removeprefix("after_")
+    attn_blocks = getattr(model, "attn", {})
+    if name not in attn_blocks:
+        raise ValueError(f"No attention block at {stage!r}, model has {list(attn_blocks)}")
+    block = attn_blocks[name]
+
+    was_training, was_storing = model.training, block.store_attn
+    model.eval()
+    block.store_attn = True
+    try:
+        with torch.no_grad():
+            model(image.unsqueeze(0).to(next(model.parameters()).device))
+        attn = block.last_attn[0].cpu().numpy()  # (N, N), row i = where query i attends
+    finally:
+        block.store_attn, block.last_attn = was_storing, None
+        model.train(was_training)
+
+    side = int(np.sqrt(attn.shape[0]))  # feature map is side x side, N = side**2
+    queries = {"center": (side // 2, side // 2), "corner": (1, 1)}  # (row, col) on the feature map
+    maps = {f"{label} query": attn[r * side + c].reshape(side, side) for label, (r, c) in queries.items()}
+    maps["mean received"] = attn.mean(axis=0).reshape(side, side)  # column mean: attention each key gets
+
+    mean = torch.tensor(CIFAR10_MEAN).view(3, 1, 1)
+    std = torch.tensor(CIFAR10_STD).view(3, 1, 1)
+    picture = (image.cpu() * std + mean).clamp(0, 1).permute(1, 2, 0).numpy()  # (32, 32, 3)
+    size = picture.shape[0]
+    scale = size / side  # image pixels per feature-map cell
+    extent = (-0.5, size - 0.5, size - 0.5, -0.5)  # stretch the map over the whole image
+
+    fig, axes = plt.subplots(1, 4, figsize=(12, 3.4))
+    axes[0].imshow(picture)
+    axes[0].set_title("Image")
+    for (label, (r, c)), color in zip(queries.items(), SERIES_COLORS):
+        axes[0].scatter((c + 0.5) * scale - 0.5, (r + 0.5) * scale - 0.5, s=60, color=color,
+                        edgecolors="white", linewidths=1.5, label=label)
+    axes[0].legend(fontsize=8, loc="lower right", framealpha=0.85)  # white box: readable on any image
+    for ax, (label, values) in zip(axes[1:], maps.items()):
+        ax.imshow(picture)
+        # nearest: one block per feature-map cell, the real resolution of the attention
+        ax.imshow(values, cmap="inferno", alpha=0.6, extent=extent, interpolation="nearest")
+        ax.set_title(label.capitalize())
+    for ax in axes:
+        ax.set_xticks([])
+        ax.set_yticks([])
+    fig.suptitle(f"Attention {stage} ({side}×{side} positions, brighter = more attention)")
+    _finish(fig, save_path)
 
 
 def _run_group(run_name: str) -> str:
