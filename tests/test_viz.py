@@ -7,8 +7,15 @@ matplotlib.use("Agg")  # no window; must run before pyplot is imported
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+import torch
 
-from src.viz import plot_comparison_bars, plot_confusion_matrix, plot_history
+from src.models.hybrid import AttentionVGG
+from src.viz import (
+    plot_attention_map,
+    plot_comparison_bars,
+    plot_confusion_matrix,
+    plot_history,
+)
 
 
 def _fake_history(n_epochs: int = 3) -> dict[str, list[float]]:
@@ -83,3 +90,20 @@ def test_plot_comparison_bars_saves_file(tmp_path, runs, seeds) -> None:
 def test_plot_comparison_bars_rejects_missing_runs(tmp_path, runs, seeds) -> None:
     with pytest.raises(ValueError):
         plot_comparison_bars(_fake_results_csv(tmp_path / "results.csv"), runs=runs, seeds=seeds)
+
+
+@pytest.mark.parametrize("stage", ["after_stem", "after_stage1", "after_stage3"])  # 32x32, 16x16, 4x4
+def test_plot_attention_map_saves_file_and_restores_model(tmp_path, stage: str) -> None:
+    model = AttentionVGG(attn_pos=stage).train()
+    path = tmp_path / f"attn_{stage}.png"
+    plot_attention_map(model, torch.randn(3, 32, 32), stage, str(path))
+    assert path.stat().st_size > 0
+
+    block = model.attn[stage.removeprefix("after_")]
+    assert model.training  # back in the mode it was in
+    assert not block.store_attn and block.last_attn is None
+
+
+def test_plot_attention_map_rejects_stage_without_block() -> None:
+    with pytest.raises(ValueError):
+        plot_attention_map(AttentionVGG(attn_pos="after_stage1"), torch.randn(3, 32, 32), "after_stage2")
