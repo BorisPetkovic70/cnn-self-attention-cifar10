@@ -36,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    """Parse the arguments, run one experiment and print its summary."""
     cfg = ExperimentConfig(**vars(build_parser().parse_args()))
     result = run_experiment(cfg)
     print(f"{cfg.run_name}: best val acc {result.best_val_acc:.4f} | "

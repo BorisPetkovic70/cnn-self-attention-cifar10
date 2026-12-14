@@ -65,9 +65,11 @@ class AverageMeter:
         self.count = 0
 
     def update(self, value: float, n: int = 1) -> None:
+        """Add ``value``, the mean over a batch of ``n`` samples."""
         self.sum += value * n
         self.count += n
 
     @property
     def avg(self) -> float:
+        """Mean over all samples so far, 0 before the first update."""
         return self.sum / max(self.count, 1)
