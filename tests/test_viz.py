@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from src.viz import plot_confusion_matrix, plot_history
+from src.viz import plot_comparison_bars, plot_confusion_matrix, plot_history
 
 
 def _fake_history(n_epochs: int = 3) -> dict[str, list[float]]:
@@ -49,3 +49,37 @@ def test_plot_confusion_matrix_saves_file(tmp_path, normalize: bool) -> None:
 def test_plot_confusion_matrix_rejects_wrong_class_count() -> None:
     with pytest.raises(ValueError):
         plot_confusion_matrix(np.zeros((3, 3), dtype=int), ["cat", "dog"])
+
+
+def _fake_results_csv(path) -> str:
+    # Only the columns plot_comparison_bars reads; hybrid_stage2 exists for seed 42 only
+    path.write_text(
+        "run_name,seed,best_val_acc,test_acc\n"
+        "baseline_s42,42,0.924,0.917\n"
+        "hybrid_stage1_s42,42,0.929,0.919\n"
+        "hybrid_stage2_s42,42,0.928,0.920\n"
+        "baseline_s2,2,0.928,0.919\n"
+        "hybrid_stage1_s2,2,0.926,0.925\n"
+        "baseline_s3,3,0.929,0.920\n"
+        "hybrid_stage1_s3,3,0.930,0.916\n"
+    )
+    return str(path)
+
+
+@pytest.mark.parametrize(
+    "runs, seeds",
+    [(None, None), (["baseline", "hybrid_stage1"], (2, 3)), (["hybrid_stage2"], (42,))],
+)
+def test_plot_comparison_bars_saves_file(tmp_path, runs, seeds) -> None:
+    path = tmp_path / "figures" / "bars.png"
+    plot_comparison_bars(_fake_results_csv(tmp_path / "results.csv"), str(path), runs, seeds)
+    assert path.stat().st_size > 0
+
+
+@pytest.mark.parametrize(
+    "runs, seeds",
+    [(["hybrid_stem"], None), (["hybrid_stage2"], (2, 3)), (None, (7,))],
+)
+def test_plot_comparison_bars_rejects_missing_runs(tmp_path, runs, seeds) -> None:
+    with pytest.raises(ValueError):
+        plot_comparison_bars(_fake_results_csv(tmp_path / "results.csv"), runs=runs, seeds=seeds)
